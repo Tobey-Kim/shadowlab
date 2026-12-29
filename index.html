@@ -191,11 +191,17 @@
 
         <!-- 1) YouTube 모드 패널 -->
         <div id="panel-youtube" class="source-panel p-4 space-y-3">
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <input id="ytUrlInput" type="text" placeholder="유튜브 URL 또는 영상 ID 입력 (예: https://youtu.be/dQw4w9WgXcQ)"
-              class="flex-1 bg-studio-bg border border-studio-border rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+              class="flex-1 min-w-[220px] bg-studio-bg border border-studio-border rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
             <button id="ytLoadBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition whitespace-nowrap">
               불러오기
+            </button>
+            <button id="ytFetchSubBtn" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold transition whitespace-nowrap flex items-center gap-1.5" title="유튜브 영상에 등록된 영어 자막(CC)을 자동으로 추출해 불러옵니다">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
+              </svg>
+              <span>자막 자동 추출</span>
             </button>
           </div>
           <div id="ytPlayerWrapper" class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-studio-border flex items-center justify-center">
@@ -626,6 +632,7 @@
       // 유튜브
       ytUrlInput: document.getElementById('ytUrlInput'),
       ytLoadBtn: document.getElementById('ytLoadBtn'),
+      ytFetchSubBtn: document.getElementById('ytFetchSubBtn'),
       ytPlaceholder: document.getElementById('ytPlaceholder'),
       ytAudioOverlay: document.getElementById('ytAudioOverlay'),
       // 로컬
@@ -719,77 +726,48 @@
     };
 
     // ==========================================
-    // 유틸리티 함수
+    // 유틸리티 & 상태 저장/복원 (LocalStorage)
     // ==========================================
 
     function showToast(message, type = 'info') {
       const colors = {
-        info: 'bg-studio-card border-indigo-500/50 text-indigo-200',
+        info: 'bg-studio-card border-indigo-500/50 text-slate-100',
         success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
         warn: 'bg-amber-950/90 border-amber-500/50 text-amber-200',
         error: 'bg-rose-950/90 border-rose-500/50 text-rose-200'
       };
-      const toast = document.createElement('div');
-      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
-      toast.textContent = message;
-      els.toastContainer.appendChild(toast);
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      els.toastContainer.appendChild(el);
 
       requestAnimationFrame(() => {
-        toast.classList.remove('translate-y-2', 'opacity-0');
+        el.classList.remove('translate-y-2', 'opacity-0');
       });
 
       setTimeout(() => {
-        toast.classList.add('opacity-0', 'translate-y-2');
-        setTimeout(() => toast.remove(), 300);
-      }, 2600);
+        el.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
     }
 
-    function formatTime(seconds, showDeci = false) {
-      if (!isFinite(seconds) || seconds < 0) seconds = 0;
-      const hrs = Math.floor(seconds / 3600);
-      const mins = Math.floor((seconds % 3600) / 60);
-      const secs = Math.floor(seconds % 60);
-      const deci = Math.floor((seconds % 1) * 10);
+    function formatTime(sec, includeTenths = false) {
+      if (!Number.isFinite(sec) || sec < 0) sec = 0;
+      const hrs = Math.floor(sec / 3600);
+      const mins = Math.floor((sec % 3600) / 60);
+      const secs = Math.floor(sec % 60);
+      const tenths = Math.floor((sec % 1) * 10);
 
-      const mStr = String(mins).padStart(2, '0');
-      const sStr = String(secs).padStart(2, '0');
-      const base = hrs > 0 ? `${hrs}:${mStr}:${sStr}` : `${mStr}:${sStr}`;
-      return showDeci ? `${base}.${deci}` : base;
-    }
+      const base = hrs > 0
+        ? `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
-    function parseManualTime(str) {
-      const parts = str.trim().split(':').map(Number);
-      if (parts.some(isNaN)) return null;
-      if (parts.length === 2) return parts[0] * 60 + parts[1];
-      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-      if (parts.length === 1) return parts[0];
-      return null;
-    }
-
-    function extractYouTubeId(input) {
-      const trimmed = input.trim();
-      if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
-      try {
-        const url = new URL(trimmed);
-        if (url.hostname.includes('youtu.be')) {
-          return url.pathname.slice(1).split('/')[0];
-        }
-        if (url.searchParams.get('v')) {
-          return url.searchParams.get('v');
-        }
-        const match = url.pathname.match(/\/(embed|shorts|live)\/([a-zA-Z0-9_-]{11})/);
-        if (match) return match[2];
-      } catch (e) {
-        // URL 파싱 실패 시 정규식 fallback
-        const fallback = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
-        if (fallback) return fallback[1];
-      }
-      return null;
+      return includeTenths ? `${base}.${tenths}` : base;
     }
 
     function saveState() {
       try {
-        const payload = {
+        const dataToSave = {
           sourceMode: state.sourceMode,
           youtubeId: state.youtubeId,
           floatingTitle: state.floatingTitle,
@@ -799,11 +777,13 @@
           padding: state.padding,
           syncOffset: state.syncOffset,
           autoTranslate: state.autoTranslate,
+          volume: state.volume,
+          muted: state.muted,
           markers: state.markers
         };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-      } catch (err) {
-        console.error('localStorage 저장 오류:', err);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave));
+      } catch (e) {
+        console.warn('LocalStorage 저장 실패:', e);
       }
     }
 
@@ -811,24 +791,95 @@
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (parsed.sourceMode) state.sourceMode = parsed.sourceMode;
-        if (parsed.youtubeId) state.youtubeId = parsed.youtubeId;
-        if (parsed.floatingTitle) state.floatingTitle = parsed.floatingTitle;
-        if (parsed.floatingUrl) state.floatingUrl = parsed.floatingUrl;
-        if (typeof parsed.geminiApiKey === 'string') state.geminiApiKey = parsed.geminiApiKey;
-        if (typeof parsed.leadIn === 'number') state.leadIn = parsed.leadIn;
-        if (typeof parsed.padding === 'number') state.padding = parsed.padding;
-        if (typeof parsed.syncOffset === 'number') state.syncOffset = parsed.syncOffset;
-        if (typeof parsed.autoTranslate === 'boolean') state.autoTranslate = parsed.autoTranslate;
-        if (Array.isArray(parsed.markers)) state.markers = parsed.markers;
-      } catch (err) {
-        console.error('localStorage 불러오기 오류:', err);
+        const saved = JSON.parse(raw);
+        if (saved.sourceMode) state.sourceMode = saved.sourceMode;
+        if (saved.youtubeId) state.youtubeId = saved.youtubeId;
+        if (saved.floatingTitle) state.floatingTitle = saved.floatingTitle;
+        if (saved.floatingUrl) state.floatingUrl = saved.floatingUrl;
+        if (typeof saved.geminiApiKey === 'string') state.geminiApiKey = saved.geminiApiKey;
+        if (typeof saved.leadIn === 'number') state.leadIn = saved.leadIn;
+        if (typeof saved.padding === 'number') state.padding = saved.padding;
+        if (typeof saved.syncOffset === 'number') state.syncOffset = saved.syncOffset;
+        if (typeof saved.autoTranslate === 'boolean') state.autoTranslate = saved.autoTranslate;
+        if (typeof saved.volume === 'number') state.volume = saved.volume;
+        if (typeof saved.muted === 'boolean') state.muted = saved.muted;
+        if (Array.isArray(saved.markers)) {
+          state.markers = saved.markers.map(m => ({
+            ...m,
+            candidates: Array.isArray(m.candidates) ? m.candidates : []
+          }));
+        }
+      } catch (e) {
+        console.warn('LocalStorage 복원 실패:', e);
       }
     }
 
     // ==========================================
-    // 미디어 통합 어댑터 (YouTube / Local / Floating)
+    // 20분 쉐도잉 타이머
+    // ==========================================
+
+    function updateShadowTimerUI() {
+      const rem = state.shadowTimer.remainingSec;
+      const tot = state.shadowTimer.totalSec;
+      els.shadowTimerDisplay.textContent = formatTime(rem);
+      const pct = tot > 0 ? Math.max(0, Math.min(100, (rem / tot) * 100)) : 0;
+      els.shadowTimerBar.style.width = `${pct}%`;
+
+      if (rem <= 60 && rem > 0) {
+        els.shadowTimerDisplay.classList.replace('text-indigo-400', 'text-amber-400');
+      } else if (rem === 0) {
+        els.shadowTimerDisplay.classList.remove('text-indigo-400', 'text-amber-400');
+        els.shadowTimerDisplay.classList.add('text-emerald-400');
+      } else {
+        els.shadowTimerDisplay.classList.remove('text-amber-400', 'text-emerald-400');
+        els.shadowTimerDisplay.classList.add('text-indigo-400');
+      }
+    }
+
+    function toggleShadowTimer() {
+      if (state.shadowTimer.running) {
+        clearInterval(state.shadowTimer.intervalId);
+        state.shadowTimer.running = false;
+        els.shadowTimerToggleBtn.textContent = '계속';
+        els.shadowTimerToggleBtn.classList.replace('bg-amber-600', 'bg-indigo-600');
+      } else {
+        if (state.shadowTimer.remainingSec <= 0) {
+          resetShadowTimer();
+        }
+        state.shadowTimer.running = true;
+        els.shadowTimerToggleBtn.textContent = '일시정지';
+        els.shadowTimerToggleBtn.classList.replace('bg-indigo-600', 'bg-amber-600');
+
+        state.shadowTimer.intervalId = setInterval(() => {
+          if (state.shadowTimer.remainingSec > 0) {
+            state.shadowTimer.remainingSec -= 1;
+            updateShadowTimerUI();
+          } else {
+            clearInterval(state.shadowTimer.intervalId);
+            state.shadowTimer.running = false;
+            els.shadowTimerToggleBtn.textContent = '시작';
+            els.shadowTimerToggleBtn.classList.replace('bg-amber-600', 'bg-indigo-600');
+            showToast('쉐도잉 목표 시간이 완료되었습니다! 오늘의 오청 마커를 복습해보세요.', 'success');
+          }
+        }, 1000);
+      }
+    }
+
+    function resetShadowTimer() {
+      clearInterval(state.shadowTimer.intervalId);
+      state.shadowTimer.running = false;
+      const mins = Math.max(1, Math.min(180, parseInt(els.timerMinutesInput.value, 10) || 20));
+      els.timerMinutesInput.value = mins;
+      state.shadowTimer.totalSec = mins * 60;
+      state.shadowTimer.remainingSec = mins * 60;
+      els.shadowTimerToggleBtn.textContent = '시작';
+      els.shadowTimerToggleBtn.classList.remove('bg-amber-600');
+      els.shadowTimerToggleBtn.classList.add('bg-indigo-600');
+      updateShadowTimerUI();
+    }
+
+    // ==========================================
+    // 미디어 통합 제어 인터페이스 (YouTube / Local / Floating)
     // ==========================================
 
     function getCurrentMediaTime() {
@@ -841,7 +892,10 @@
       if (state.sourceMode === 'local') {
         return activeLocalMedia ? (activeLocalMedia.currentTime || 0) : 0;
       }
-      return state.stopwatch.elapsedSec;
+      if (state.sourceMode === 'floating') {
+        return state.stopwatch.elapsedSec;
+      }
+      return 0;
     }
 
     function getMediaDuration() {
@@ -852,51 +906,11 @@
         return 0;
       }
       if (state.sourceMode === 'local') {
-        return activeLocalMedia && isFinite(activeLocalMedia.duration) ? activeLocalMedia.duration : 0;
+        return activeLocalMedia && Number.isFinite(activeLocalMedia.duration)
+          ? (activeLocalMedia.duration || 0)
+          : 0;
       }
       return 0;
-    }
-
-    function updateVolumeUI() {
-      const effectiveVol = state.muted ? 0 : state.volume;
-      els.volumeSlider.value = effectiveVol;
-      els.volumeValue.textContent = effectiveVol;
-      els.volumeIcon.innerHTML = (state.muted || state.volume === 0)
-        ? '<path stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6l4.72-4.72a.75.75 0 011.28.531V19.94a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.506-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.395C2.806 8.757 3.63 8.25 4.51 8.25H6.75z" />'
-        : '<path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />';
-    }
-
-    function setMediaVolume(vol) {
-      const clamped = Math.max(0, Math.min(100, Number(vol) || 0));
-      state.volume = clamped;
-      state.muted = clamped === 0;
-      if (ytPlayer && typeof ytPlayer.setVolume === 'function') {
-        ytPlayer.setVolume(clamped);
-        if (clamped > 0 && typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
-      }
-      if (activeLocalMedia) {
-        activeLocalMedia.volume = clamped / 100;
-        activeLocalMedia.muted = state.muted;
-      }
-      updateVolumeUI();
-    }
-
-    function toggleMediaMute() {
-      state.muted = !state.muted;
-      if (!state.muted && state.volume === 0) state.volume = 50;
-      if (ytPlayer) {
-        if (state.muted && typeof ytPlayer.mute === 'function') {
-          ytPlayer.mute();
-        } else if (!state.muted && typeof ytPlayer.unMute === 'function') {
-          ytPlayer.unMute();
-          if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(state.volume);
-        }
-      }
-      if (activeLocalMedia) {
-        activeLocalMedia.muted = state.muted;
-        if (!state.muted) activeLocalMedia.volume = state.volume / 100;
-      }
-      updateVolumeUI();
     }
 
     function seekMedia(seconds) {
@@ -909,33 +923,43 @@
         if (activeLocalMedia) {
           activeLocalMedia.currentTime = target;
         }
-      } else {
+      } else if (state.sourceMode === 'floating') {
         state.stopwatch.elapsedSec = target;
         els.floatingStopwatchDisplay.textContent = formatTime(target, true);
       }
     }
 
     function seekRelative(deltaSec) {
-      const target = Math.max(0, getCurrentMediaTime() + deltaSec);
+      const current = getCurrentMediaTime();
+      const target = Math.max(0, current + deltaSec);
       seekMedia(target);
+      showToast(`${deltaSec > 0 ? '+' : ''}${deltaSec}초 이동 (${formatTime(target)})`, 'info');
     }
 
     function playMedia() {
       if (state.sourceMode === 'youtube') {
-        if (ytPlayer && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+        if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+          ytPlayer.playVideo();
+        }
       } else if (state.sourceMode === 'local') {
-        if (activeLocalMedia) activeLocalMedia.play();
-      } else {
+        if (activeLocalMedia) {
+          activeLocalMedia.play();
+        }
+      } else if (state.sourceMode === 'floating') {
         if (!state.stopwatch.running) toggleFloatingStopwatch();
       }
     }
 
     function pauseMedia() {
       if (state.sourceMode === 'youtube') {
-        if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+        if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+          ytPlayer.pauseVideo();
+        }
       } else if (state.sourceMode === 'local') {
-        if (activeLocalMedia) activeLocalMedia.pause();
-      } else {
+        if (activeLocalMedia) {
+          activeLocalMedia.pause();
+        }
+      } else if (state.sourceMode === 'floating') {
         if (state.stopwatch.running) toggleFloatingStopwatch();
       }
     }
@@ -943,20 +967,14 @@
     function togglePlayPause() {
       if (state.sourceMode === 'youtube') {
         if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
-        const st = ytPlayer.getPlayerState();
-        if (st === YT.PlayerState.PLAYING) {
-          ytPlayer.pauseVideo();
-        } else {
-          ytPlayer.playVideo();
-        }
+        const pState = ytPlayer.getPlayerState();
+        if (pState === 1) ytPlayer.pauseVideo();
+        else ytPlayer.playVideo();
       } else if (state.sourceMode === 'local') {
         if (!activeLocalMedia) return;
-        if (activeLocalMedia.paused) {
-          activeLocalMedia.play();
-        } else {
-          activeLocalMedia.pause();
-        }
-      } else {
+        if (activeLocalMedia.paused) activeLocalMedia.play();
+        else activeLocalMedia.pause();
+      } else if (state.sourceMode === 'floating') {
         toggleFloatingStopwatch();
       }
     }
@@ -964,23 +982,83 @@
     function setPlaybackRate(rate) {
       state.playbackRate = rate;
       els.rateBtns.forEach(btn => {
-        const isSelected = parseFloat(btn.dataset.rate) === rate;
-        btn.className = isSelected
-          ? 'rate-btn px-2 py-1 rounded text-[11px] font-mono bg-indigo-600 text-white transition'
-          : 'rate-btn px-2 py-1 rounded text-[11px] font-mono text-slate-400 hover:text-white transition';
+        const r = parseFloat(btn.dataset.rate);
+        if (Math.abs(r - rate) < 0.01) {
+          btn.classList.add('bg-indigo-600', 'text-white');
+          btn.classList.remove('text-slate-400');
+        } else {
+          btn.classList.remove('bg-indigo-600', 'text-white');
+          btn.classList.add('text-slate-400');
+        }
       });
-      if (state.sourceMode === 'youtube') {
-        if (ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') {
-          ytPlayer.setPlaybackRate(rate);
-        }
-      } else if (state.sourceMode === 'local') {
-        if (activeLocalMedia) {
-          activeLocalMedia.playbackRate = rate;
-        }
+
+      if (state.sourceMode === 'youtube' && ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') {
+        ytPlayer.setPlaybackRate(rate);
+      } else if (state.sourceMode === 'local' && activeLocalMedia) {
+        activeLocalMedia.playbackRate = rate;
       }
     }
 
-    // YouTube IFrame API 콜백
+    function updateVolumeUI() {
+      const effectiveVol = state.muted ? 0 : state.volume;
+      els.volumeSlider.value = effectiveVol;
+      els.volumeValue.textContent = String(effectiveVol);
+      if (effectiveVol === 0) {
+        els.volumeIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />`;
+      } else {
+        els.volumeIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />`;
+      }
+    }
+
+    function applyVolumeToPlayers() {
+      if (ytPlayer && typeof ytPlayer.setVolume === 'function') {
+        ytPlayer.setVolume(state.volume);
+        if (state.muted) ytPlayer.mute();
+        else ytPlayer.unMute();
+      }
+      if (activeLocalMedia) {
+        activeLocalMedia.volume = Math.max(0, Math.min(1, state.volume / 100));
+        activeLocalMedia.muted = state.muted;
+      }
+    }
+
+    function setMediaVolume(val) {
+      const vol = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
+      state.volume = vol;
+      state.muted = vol === 0;
+      applyVolumeToPlayers();
+      updateVolumeUI();
+      saveState();
+    }
+
+    function toggleMediaMute() {
+      state.muted = !state.muted;
+      if (!state.muted && state.volume === 0) {
+        state.volume = 80;
+      }
+      applyVolumeToPlayers();
+      updateVolumeUI();
+      saveState();
+    }
+
+    // ==========================================
+    // YouTube IFrame API 제어
+    // ==========================================
+
+    function extractYouTubeId(input) {
+      const trimmed = input.trim();
+      if (!trimmed) return '';
+      if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+      const patterns = [
+        /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/
+      ];
+      for (const re of patterns) {
+        const match = trimmed.match(re);
+        if (match) return match[1];
+      }
+      return '';
+    }
+
     window.onYouTubeIframeAPIReady = function () {
       ytApiReady = true;
       if (state.youtubeId) {
@@ -989,80 +1067,71 @@
     };
 
     function loadYouTubeVideo(videoId, autoplay = true) {
+      if (!videoId) return;
       state.youtubeId = videoId;
-      saveState();
+      els.ytUrlInput.value = videoId;
       els.ytPlaceholder.classList.add('hidden');
+      saveState();
 
       if (!ytApiReady || typeof YT === 'undefined' || !YT.Player) {
-        showToast('YouTube 플레이어 API를 불러오는 중입니다. 잠시 후 다시 시도해주세요.', 'warn');
+        showToast('YouTube 플레이어를 초기화 중입니다. 잠시 후 다시 눌러주세요.', 'warn');
         return;
       }
 
       if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
-        if (autoplay) {
-          ytPlayer.loadVideoById(videoId);
-        } else {
-          ytPlayer.cueVideoById(videoId);
-        }
-        ytPlayer.setPlaybackRate(state.playbackRate);
-      } else {
-        const params = new URLSearchParams({
-          enablejsapi: '1',
-          controls: '1',
-          fs: '1',
-          rel: '0',
-          modestbranding: '1',
-          playsinline: '1'
-        });
-        if (window.location.protocol.startsWith('http')) {
-          params.set('origin', window.location.origin);
-        }
+        if (autoplay) ytPlayer.loadVideoById(videoId);
+        else ytPlayer.cueVideoById(videoId);
+        setTimeout(applyVolumeToPlayers, 300);
+        return;
+      }
 
-        // 오류 153 방지를 위해 referrerpolicy가 명시된 iframe을 직접 생성 후 YT.Player 연결
-        const container = document.getElementById('ytPlayerContainer');
-        container.innerHTML = '';
-        const iframe = document.createElement('iframe');
-        iframe.id = 'ytPlayerIframe';
-        iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
-        iframe.width = '100%';
-        iframe.height = '100%';
-        iframe.frameBorder = '0';
-        iframe.referrerPolicy = 'strict-origin-when-cross-origin';
-        iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
-        iframe.allowFullscreen = true;
-        container.appendChild(iframe);
+      const originParam = window.location.protocol.startsWith('http')
+        ? window.location.origin
+        : undefined;
 
-        ytPlayer = new YT.Player(iframe, {
-          events: {
-            onReady: (e) => {
-              e.target.setPlaybackRate(state.playbackRate);
-              e.target.setVolume(state.volume);
-              if (state.muted) e.target.mute();
-              if (autoplay) e.target.playVideo();
-            },
-            onError: (e) => {
-              const code = e?.data;
-              if (code === 101 || code === 150) {
-                showToast('업로더가 외부 재생을 막아둔 영상입니다. 다른 영상을 사용하거나 로컬 모드를 이용하세요.', 'error');
-              } else if (code === 153) {
-                showToast('유튜브 오류(153): Referer 정보 차단됨. http://localhost로 실행 중인지, 광고/트래커 차단 확장이 꺼져 있는지 확인하세요.', 'error');
-              } else if (window.location.protocol === 'file:') {
-                showToast(`유튜브 오류(${code}): file://로 직접 열면 차단될 수 있습니다. Netlify Drop이나 로컬 서버(http://localhost)로 실행하세요.`, 'error');
-              } else {
-                showToast(`유튜브 플레이어 오류(${code}): 임베드가 제한되었거나 샌드박스 환경에서 차단되었습니다.`, 'error');
-              }
+      ytPlayer = new YT.Player('ytPlayerContainer', {
+        videoId: videoId,
+        width: '100%',
+        height: '100%',
+        playerVars: {
+          autoplay: autoplay ? 1 : 0,
+          controls: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1,
+          enablejsapi: 1,
+          ...(originParam ? { origin: originParam } : {})
+        },
+        events: {
+          onReady: (e) => {
+            const iframe = e.target.getIframe();
+            if (iframe) {
+              iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            }
+            e.target.setPlaybackRate(state.playbackRate);
+            applyVolumeToPlayers();
+          },
+          onError: (e) => {
+            const code = e.data;
+            if (code === 101 || code === 150) {
+              showToast('이 영상은 소유자가 외부 사이트 임베드를 차단했습니다. 플로팅 마커 모드를 이용해주세요.', 'error');
+            } else if (code === 153) {
+              showToast('유튜브 오류(153): 브라우저 광고차단 확장을 끄거나 시크릿 창에서 열어보세요.', 'error');
+            } else {
+              showToast(`유튜브 재생 오류 (코드: ${code})`, 'error');
             }
           }
-        });
-      }
+        }
+      });
     }
 
-    // 로컬 파일 로드
+    // ==========================================
+    // 로컬 파일 & 플로팅 모드 제어
+    // ==========================================
+
     function handleLocalFile(file) {
       if (!file) return;
       const url = URL.createObjectURL(file);
-      const isAudio = file.type.startsWith('audio/') || /\.(mp3|wav|m4a|ogg)$/i.test(file.name);
-
       els.localFileName.textContent = file.name;
       els.localMediaWrapper.classList.remove('hidden');
 
@@ -1071,7 +1140,7 @@
       els.localVideoPlayer.classList.add('hidden');
       els.localAudioPlayer.classList.add('hidden');
 
-      if (isAudio) {
+      if (file.type.startsWith('audio/')) {
         els.localAudioPlayer.src = url;
         els.localAudioPlayer.classList.remove('hidden');
         activeLocalMedia = els.localAudioPlayer;
@@ -1081,70 +1150,173 @@
         activeLocalMedia = els.localVideoPlayer;
       }
       activeLocalMedia.playbackRate = state.playbackRate;
-      activeLocalMedia.volume = state.volume / 100;
-      activeLocalMedia.muted = state.muted;
-      showToast(`로컬 파일 로드 완료: ${file.name}`, 'success');
+      applyVolumeToPlayers();
+      showToast(`로컬 미디어 로드 완료: ${file.name}`, 'success');
     }
 
-    // 플로팅 스톱워치 제어
     function toggleFloatingStopwatch() {
-      state.stopwatch.running = !state.stopwatch.running;
       if (state.stopwatch.running) {
+        state.stopwatch.running = false;
+        els.floatingStartBtn.textContent = '계속';
+        els.floatingStartBtn.classList.replace('bg-amber-600', 'bg-emerald-600');
+        els.floatingStartBtn.classList.replace('hover:bg-amber-500', 'hover:bg-emerald-500');
+      } else {
+        state.stopwatch.running = true;
         state.stopwatch.lastTick = performance.now();
         els.floatingStartBtn.textContent = '일시정지';
         els.floatingStartBtn.classList.replace('bg-emerald-600', 'bg-amber-600');
         els.floatingStartBtn.classList.replace('hover:bg-emerald-500', 'hover:bg-amber-500');
-      } else {
-        els.floatingStartBtn.textContent = '계속';
-        els.floatingStartBtn.classList.replace('bg-amber-600', 'bg-emerald-600');
-        els.floatingStartBtn.classList.replace('hover:bg-amber-500', 'hover:bg-emerald-500');
       }
     }
 
-    // ==========================================
-    // 20분 쉐도잉 타이머
-    // ==========================================
-
-    function updateShadowTimerUI() {
-      els.shadowTimerDisplay.textContent = formatTime(state.shadowTimer.remainingSec);
-      const pct = state.shadowTimer.totalSec > 0
-        ? (state.shadowTimer.remainingSec / state.shadowTimer.totalSec) * 100
-        : 0;
-      els.shadowTimerBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    function parseManualTime(str) {
+      const parts = str.trim().split(':').map(Number);
+      if (parts.some(isNaN)) return null;
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      return null;
     }
 
-    function toggleShadowTimer() {
-      if (state.shadowTimer.running) {
-        clearInterval(state.shadowTimer.intervalId);
-        state.shadowTimer.running = false;
-        els.shadowTimerToggleBtn.textContent = '재개';
-      } else {
-        if (state.shadowTimer.remainingSec <= 0) {
-          resetShadowTimer();
-        }
-        state.shadowTimer.running = true;
-        els.shadowTimerToggleBtn.textContent = '일시정지';
-        state.shadowTimer.intervalId = setInterval(() => {
-          state.shadowTimer.remainingSec--;
-          updateShadowTimerUI();
-          if (state.shadowTimer.remainingSec <= 0) {
-            clearInterval(state.shadowTimer.intervalId);
-            state.shadowTimer.running = false;
-            els.shadowTimerToggleBtn.textContent = '시작';
-            showToast('20분 쉐도잉 세션이 완료되었습니다! 이제 오청 마커를 복습하세요.', 'success');
+    // ==========================================
+    // 유튜브 자막(CC) 자동 추출기 (다중 CORS 프록시 + InnerTube/Timedtext)
+    // ==========================================
+
+    function decodeHtmlEntities(str) {
+      const txt = document.createElement('textarea');
+      txt.innerHTML = str;
+      return txt.value;
+    }
+
+    function parseYouTubeTimedTextXml(xmlText) {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(xmlText, 'text/xml');
+      const textNodes = Array.from(doc.querySelectorAll('text'));
+      if (textNodes.length > 0) {
+        return textNodes.map(node => {
+          const start = parseFloat(node.getAttribute('start') || '0');
+          const dur = parseFloat(node.getAttribute('dur') || '3');
+          const raw = node.textContent || '';
+          const text = decodeHtmlEntities(raw).replace(/\s+/g, ' ').trim();
+          return { start, end: start + dur, text };
+        }).filter(c => c.text);
+      }
+
+      // srv3 (<p t="..." d="...">) 포맷 대응
+      const pNodes = Array.from(doc.querySelectorAll('p'));
+      if (pNodes.length > 0) {
+        return pNodes.map(node => {
+          const start = (parseFloat(node.getAttribute('t') || '0')) / 1000;
+          const dur = (parseFloat(node.getAttribute('d') || '3000')) / 1000;
+          const raw = node.textContent || '';
+          const text = decodeHtmlEntities(raw).replace(/\s+/g, ' ').trim();
+          return { start, end: start + dur, text };
+        }).filter(c => c.text);
+      }
+      return [];
+    }
+
+    async function fetchTextViaProxies(targetUrl) {
+      const proxies = [
+        (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+        (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+        (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
+      ];
+
+      for (const buildProxyUrl of proxies) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 9000);
+          const res = await fetch(buildProxyUrl(targetUrl), { signal: controller.signal });
+          clearTimeout(timer);
+          if (res.ok) {
+            const text = await res.text();
+            if (text && text.length > 50) return text;
           }
-        }, 1000);
+        } catch (e) {
+          // 다음 프록시로 폴백
+        }
       }
+      return null;
     }
 
-    function resetShadowTimer() {
-      clearInterval(state.shadowTimer.intervalId);
-      state.shadowTimer.running = false;
-      const mins = Math.max(1, parseInt(els.timerMinutesInput.value, 10) || 20);
-      state.shadowTimer.totalSec = mins * 60;
-      state.shadowTimer.remainingSec = mins * 60;
-      els.shadowTimerToggleBtn.textContent = '시작';
-      updateShadowTimerUI();
+    async function fetchYouTubeCaptionsAuto() {
+      const inputVal = els.ytUrlInput.value.trim() || state.youtubeId;
+      const videoId = extractYouTubeId(inputVal);
+      if (!videoId) {
+        showToast('먼저 유튜브 URL 또는 영상 ID를 입력해주세요.', 'warn');
+        return;
+      }
+
+      if (state.youtubeId !== videoId) {
+        loadYouTubeVideo(videoId, false);
+      }
+
+      const btn = els.ytFetchSubBtn;
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<span class="animate-pulse">자막 추출 중...</span>`;
+
+      try {
+        let cues = [];
+
+        // 1단계: YouTube 시청 페이지에서 captionTracks 메타데이터 추출
+        const watchHtml = await fetchTextViaProxies(`https://www.youtube.com/watch?v=${videoId}&hl=en`);
+        if (watchHtml) {
+          const match = watchHtml.match(/"captionTracks"\s*:\s*(\[.*?\])/);
+          if (match) {
+            try {
+              const tracks = JSON.parse(match[1]);
+              if (Array.isArray(tracks) && tracks.length > 0) {
+                const track =
+                  tracks.find(t => t.languageCode === 'en' && t.kind !== 'asr') ||
+                  tracks.find(t => t.languageCode?.startsWith('en') && t.kind !== 'asr') ||
+                  tracks.find(t => t.languageCode?.startsWith('en')) ||
+                  tracks[0];
+
+                if (track && track.baseUrl) {
+                  const cleanBaseUrl = track.baseUrl.replace(/\\u0026/g, '&');
+                  const xml = await fetchTextViaProxies(cleanBaseUrl);
+                  if (xml) {
+                    cues = parseYouTubeTimedTextXml(xml);
+                  }
+                }
+              }
+            } catch (parseErr) {
+              console.warn('captionTracks JSON 파싱 실패:', parseErr);
+            }
+          }
+        }
+
+        // 2단계: 1단계 실패 시 timedtext 직접 조회 폴백
+        if (cues.length === 0) {
+          const fallbackUrls = [
+            `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en`,
+            `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en&kind=asr`,
+            `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en-US`
+          ];
+          for (const url of fallbackUrls) {
+            const xml = await fetchTextViaProxies(url);
+            if (xml && xml.includes('<text')) {
+              cues = parseYouTubeTimedTextXml(xml);
+              if (cues.length > 0) break;
+            }
+          }
+        }
+
+        if (cues.length > 0) {
+          state.subtitles = cues.sort((a, b) => a.start - b.start);
+          renderSubtitles();
+          showToast(`유튜브 영어 자막 ${state.subtitles.length}줄을 자동으로 불러왔습니다!`, 'success');
+        } else {
+          showToast('이 영상은 자막(CC)이 없거나 유튜브 봇 차단으로 자동 추출이 제한되었습니다. [스크립트 붙여넣기]를 이용해주세요.', 'warn');
+        }
+      } catch (err) {
+        console.error('자막 자동 추출 오류:', err);
+        showToast('자막 추출 중 네트워크 오류가 발생했습니다.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
     }
 
     // ==========================================
@@ -1183,7 +1355,7 @@
           const end = parseTimestampToSec(timeMatch[2]);
           const text = lines.slice(timeLineIdx + 1)
             .join(' ')
-            .replace(/<[^>]+>/g, '') // HTML 태그 제거
+            .replace(/<[^>]+>/g, '')
             .trim();
 
           if (text) {
@@ -1193,7 +1365,7 @@
         return cues.sort((a, b) => a.start - b.start);
       }
 
-      // 2) 유튜브 [스크립트 표시] 복사 형식 파싱 (예: "0:15\nHello world" 또는 "0:15 Hello world")
+      // 2) 유튜브 [스크립트 표시] 복사 형식 파싱
       const lines = normalized.split('\n').map(l => l.trim()).filter(Boolean);
       const ytCues = [];
       const standaloneTimeRe = /^(\d{1,2}:\d{2}(?::\d{2})?)$/;
@@ -1263,10 +1435,8 @@
     function getSubtitleTextAt(timeSec) {
       if (state.subtitles.length === 0) return '';
       const adjusted = timeSec - state.syncOffset;
-      // 정확히 걸리는 자막 찾기
       const exact = state.subtitles.find(c => adjusted >= c.start - 0.5 && adjusted <= c.end + 0.5);
       if (exact) return exact.text;
-      // 없으면 직전 자막 반환
       let prev = null;
       for (const c of state.subtitles) {
         if (c.start <= adjusted) prev = c;
@@ -1407,10 +1577,8 @@
           memo: data.memo || '',
           createdAt: new Date().toLocaleTimeString('ko-KR', { hour12: false })
         });
-        // 최근 후보 6개까지만 유지
         if (marker.candidates.length > 6) marker.candidates.length = 6;
 
-        // 자동 실행이거나 KO가 비어있으면 바로 에디터에 채워줌
         if (isAuto || !marker.ko.trim()) {
           if (!marker.ko.trim()) marker.ko = data.ko || '';
           if (marker.tags.length === 0 && validTags.length > 0) marker.tags = [...validTags];
@@ -1425,7 +1593,7 @@
       } catch (err) {
         console.error('1번 AI 분석 오류:', err);
         setAiStatus('1번 AI 오류');
-        if (!isAuto) showToast('AI 번역 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.', 'error');
+        if (!isAuto) showToast('AI 번역 중 오류가 발생했습니다. 상단 [API 키] 설정을 확인해주세요.', 'error');
       } finally {
         els.runAiTextBtn.disabled = false;
       }
@@ -1438,7 +1606,6 @@
         return false;
       }
 
-      // 이미 살아있으면 재사용
       if (tabAudioStream && tabAudioStream.getAudioTracks().some(t => t.readyState === 'live')) {
         updateTabAudioUI();
         return true;
@@ -1456,7 +1623,6 @@
           preferCurrentTab: true
         });
 
-        // 비디오 트랙은 리소스 절약을 위해 즉시 중단하고 오디오 트랙만 유지
         stream.getVideoTracks().forEach(track => track.stop());
         const audioTracks = stream.getAudioTracks();
 
@@ -1477,7 +1643,7 @@
         return true;
       } catch (err) {
         console.error('탭 오디오 연결 오류:', err);
-        showToast('탭 오디오 연결이 취소되었거나 권한이 차단되었습니다. (로컬 HTML 파일로 열면 안정적으로 동작합니다)', 'warn');
+        showToast('탭 오디오 연결이 취소되었거나 권한이 차단되었습니다.', 'warn');
         updateTabAudioUI();
         return false;
       }
@@ -1499,7 +1665,6 @@
     async function runAudioSttAndTranslate(marker) {
       if (!marker) return;
 
-      // 녹음 중 다시 누르면 즉시 녹음 종료 후 분석 진행
       if (isRecordingSegment && activeMediaRecorder && activeMediaRecorder.state === 'recording') {
         activeMediaRecorder.stop();
         return;
@@ -1606,7 +1771,6 @@
           });
           if (marker.candidates.length > 6) marker.candidates.length = 6;
 
-          // 기존 EN/KO가 완전히 비어있다면 바로 채워주고, 이미 내용이 있으면 비교 패널에서 선택하게 둠
           if (!marker.en.trim() && data.en) marker.en = data.en;
           if (!marker.ko.trim() && data.ko) marker.ko = data.ko;
 
@@ -1624,7 +1788,6 @@
         }
       };
 
-      // 마커 시작 지점으로 이동 후 재생 + 녹음 시작
       stopLoop();
       seekMedia(marker.start);
       playMedia();
@@ -1672,7 +1835,6 @@
       renderEditor();
       showToast(`마커 기록됨: ${formatTime(t)} (구간 ${formatTime(start)} ~ ${formatTime(end)})`, 'success');
 
-      // 1번 자동 번역 활성화 & 자막 원문이 잡혔을 때 자동 실행
       if (state.autoTranslate && autoEn) {
         runTextAiAnalysis(newMarker, true);
       }
@@ -1797,14 +1959,12 @@
           ${tagsHtml ? `<div class="flex flex-wrap gap-1 mt-2">${tagsHtml}</div>` : ''}
         `;
 
-        // 카드 선택
         card.addEventListener('click', () => {
           state.selectedMarkerId = m.id;
           renderMarkers();
           renderEditor();
         });
 
-        // 점프 버튼
         card.querySelector('.jump-btn').addEventListener('click', (e) => {
           e.stopPropagation();
           state.selectedMarkerId = m.id;
@@ -1813,7 +1973,6 @@
           renderEditor();
         });
 
-        // 루프 버튼
         card.querySelector('.loop-item-btn').addEventListener('click', (e) => {
           e.stopPropagation();
           state.selectedMarkerId = m.id;
@@ -1821,7 +1980,6 @@
           renderEditor();
         });
 
-        // 상태 토글 버튼
         card.querySelector('.status-btn').addEventListener('click', (e) => {
           e.stopPropagation();
           const nextIdx = (STATUS_CYCLE.indexOf(m.status) + 1) % STATUS_CYCLE.length;
@@ -1857,10 +2015,8 @@
       els.editKoInput.value = marker.ko || '';
       els.editMemoInput.value = marker.memo || '';
 
-      // AI 후보 비교 패널 렌더링
       renderCandidates(marker);
 
-      // 오청 태그 토글 버튼 렌더링
       els.editTagsContainer.innerHTML = '';
       AVAILABLE_TAGS.forEach(tag => {
         const active = marker.tags.includes(tag);
@@ -2082,7 +2238,6 @@
 
     function startMainLoop() {
       setInterval(() => {
-        // 플로팅 스톱워치 갱신
         if (state.stopwatch.running) {
           const now = performance.now();
           state.stopwatch.elapsedSec += (now - state.stopwatch.lastTick) / 1000;
@@ -2094,7 +2249,6 @@
         const duration = getMediaDuration();
         els.currentTimeBadge.textContent = formatTime(current);
 
-        // 전용 시크바 & 시간 표시 갱신
         if (!isSeekingBar) {
           els.seekCurrentTime.textContent = formatTime(current);
           els.seekTotalTime.textContent = formatTime(duration);
@@ -2109,12 +2263,10 @@
           }
         }
 
-        // A-B 루프 체크
         if (state.loop.active && current >= state.loop.end) {
           seekMedia(state.loop.start);
         }
 
-        // 자막 하이라이트 동기화
         if (state.subtitles.length > 0) {
           const adjusted = current - state.syncOffset;
           const activeIdx = state.subtitles.findIndex(c => adjusted >= c.start && adjusted <= c.end);
@@ -2160,12 +2312,10 @@
     }
 
     function bindEvents() {
-      // 소스 탭 전환
       els.sourceTabs.forEach(tab => {
         tab.addEventListener('click', () => switchSourceMode(tab.dataset.source));
       });
 
-      // 오디오 집중 모드
       els.audioFocusToggleBtn.addEventListener('click', () => {
         state.audioFocus = !state.audioFocus;
         els.audioFocusLabel.textContent = `오디오 집중 모드: ${state.audioFocus ? 'ON' : 'OFF'}`;
@@ -2175,7 +2325,6 @@
         els.audioFocusToggleBtn.classList.toggle('text-indigo-300', state.audioFocus);
       });
 
-      // 유튜브 불러오기
       els.ytLoadBtn.addEventListener('click', () => {
         const id = extractYouTubeId(els.ytUrlInput.value);
         if (!id) {
@@ -2187,8 +2336,8 @@
       els.ytUrlInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') els.ytLoadBtn.click();
       });
+      els.ytFetchSubBtn.addEventListener('click', fetchYouTubeCaptionsAuto);
 
-      // 로컬 파일 드래그앤드롭 & 클릭
       els.localDropZone.addEventListener('click', () => els.localFileInput.click());
       els.localFileInput.addEventListener('change', (e) => handleLocalFile(e.target.files[0]));
       els.localDropZone.addEventListener('dragover', (e) => {
@@ -2204,7 +2353,6 @@
         handleLocalFile(e.dataTransfer.files[0]);
       });
 
-      // 플로팅 모드
       els.floatingTitleInput.addEventListener('input', (e) => {
         state.floatingTitle = e.target.value;
         saveState();
@@ -2233,12 +2381,10 @@
         showToast(`스톱워치를 ${formatTime(sec)}로 맞췄습니다.`, 'info');
       });
 
-      // 20분 쉐도잉 타이머
       els.shadowTimerToggleBtn.addEventListener('click', toggleShadowTimer);
       els.shadowTimerResetBtn.addEventListener('click', resetShadowTimer);
       els.timerMinutesInput.addEventListener('change', resetShadowTimer);
 
-      // 공통 플레이어 & 마커 컨트롤
       els.mediaSeekBar.addEventListener('pointerdown', () => { isSeekingBar = true; });
       els.mediaSeekBar.addEventListener('pointerup', () => { isSeekingBar = false; });
       els.mediaSeekBar.addEventListener('input', (e) => {
@@ -2293,7 +2439,6 @@
         saveState();
       });
 
-      // 자막 로더 & 오프셋
       els.subFileInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -2333,7 +2478,6 @@
         saveState();
       });
 
-      // 마커 필터 & 전체 삭제
       els.markerSearchInput.addEventListener('input', (e) => {
         state.filters.search = e.target.value;
         renderMarkers();
@@ -2372,7 +2516,6 @@
         showToast('모든 마커를 삭제했습니다.', 'info');
       });
 
-      // 에디터 입력 자동 저장
       const bindEditorField = (inputEl, field) => {
         inputEl.addEventListener('input', (e) => {
           const marker = state.markers.find(m => m.id === state.selectedMarkerId);
@@ -2386,7 +2529,6 @@
       bindEditorField(els.editKoInput, 'ko');
       bindEditorField(els.editMemoInput, 'memo');
 
-      // 1번 자동 번역 토글 & 탭 오디오 연결 & AI 실행 버튼
       els.autoTranslateToggleBtn.addEventListener('click', () => {
         state.autoTranslate = !state.autoTranslate;
         updateAutoTranslateUI();
@@ -2427,7 +2569,6 @@
         showToast('마커를 삭제했습니다.', 'info');
       });
 
-      // 내보내기 / 불러오기
       els.apiKeyToggleBtn.addEventListener('click', () => {
         els.apiKeyBar.classList.toggle('hidden');
         if (!els.apiKeyBar.classList.contains('hidden')) {
@@ -2461,7 +2602,6 @@
         e.target.value = '';
       });
 
-      // 전역 키보드 단축키 (←/→: ±1s, Shift+←/→: ±5s, Space: 재생/정지, M: 마커, L: 루프, R: 직전 마커)
       document.addEventListener('keydown', (e) => {
         const tag = document.activeElement?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

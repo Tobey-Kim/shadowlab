@@ -491,6 +491,35 @@
         </div>
 
         <div id="editorForm" class="hidden p-4 space-y-3">
+          <!-- 마커 구간(시작/마커/끝) 상세 시간 수정 바 -->
+          <div class="p-2.5 rounded-xl bg-studio-bg/80 border border-studio-border flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 flex-wrap">
+              <label class="flex items-center gap-1 text-slate-400">
+                <span>시작</span>
+                <input id="editStartInput" type="text" placeholder="MM:SS"
+                  class="w-16 bg-studio-panel border border-studio-border rounded-lg px-2 py-1 font-mono text-center text-indigo-300 focus:outline-none focus:border-indigo-500" />
+              </label>
+              <label class="flex items-center gap-1 text-slate-400">
+                <span>마커</span>
+                <input id="editTimeInput" type="text" placeholder="MM:SS"
+                  class="w-16 bg-studio-panel border border-studio-border rounded-lg px-2 py-1 font-mono text-center text-amber-300 focus:outline-none focus:border-indigo-500" />
+              </label>
+              <label class="flex items-center gap-1 text-slate-400">
+                <span>끝</span>
+                <input id="editEndInput" type="text" placeholder="MM:SS"
+                  class="w-16 bg-studio-panel border border-studio-border rounded-lg px-2 py-1 font-mono text-center text-emerald-300 focus:outline-none focus:border-indigo-500" />
+              </label>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="applyMarkerRangeBtn" type="button" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition">
+                구간 적용
+              </button>
+              <button id="syncLoopToMarkerBtn" type="button" class="px-2.5 py-1 rounded-lg bg-studio-card hover:bg-studio-hover border border-studio-border text-slate-200 transition" title="현재 수정한 구간으로 루프 재시작">
+                루프 반영
+              </button>
+            </div>
+          </div>
+
           <!-- AI 실행 액션 바 (1번 텍스트 번역 / 2번 구간 음성인식) -->
           <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-studio-bg/90 border border-studio-border">
             <div class="flex items-center gap-2 flex-wrap">
@@ -700,14 +729,14 @@
       deleteSelectedMarkerBtn: document.getElementById('deleteSelectedMarkerBtn'),
       editorEmptyState: document.getElementById('editorEmptyState'),
       editorForm: document.getElementById('editorForm'),
-      runAiTextBtn: document.getElementById('runAiTextBtn'),
-      runAiAudioBtn: document.getElementById('runAiAudioBtn'),
-      aiStatusIndicator: document.getElementById('aiStatusIndicator'),
-      aiCandidatesSection: document.getElementById('aiCandidatesSection'),
-      aiCandidatesList: document.getElementById('aiCandidatesList'),
-      clearCandidatesBtn: document.getElementById('clearCandidatesBtn'),
+      editStatusFilter: null,
       editEnInput: document.getElementById('editEnInput'),
       editKoInput: document.getElementById('editKoInput'),
+      editStartInput: document.getElementById('editStartInput'),
+      editTimeInput: document.getElementById('editTimeInput'),
+      editEndInput: document.getElementById('editEndInput'),
+      applyMarkerRangeBtn: document.getElementById('applyMarkerRangeBtn'),
+      syncLoopToMarkerBtn: document.getElementById('syncLoopToMarkerBtn'),
       editTagsContainer: document.getElementById('editTagsContainer'),
       editMemoInput: document.getElementById('editMemoInput'),
       // 내보내기/불러오기
@@ -818,6 +847,37 @@
     // 20분 쉐도잉 타이머
     // ==========================================
 
+    function playTimerCompleteChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const notes = [
+          { freq: 659.25, start: 0.0, dur: 0.35 },
+          { freq: 783.99, start: 0.45, dur: 0.35 },
+          { freq: 987.77, start: 0.9, dur: 0.45 },
+          { freq: 659.25, start: 1.55, dur: 0.35 },
+          { freq: 880.0, start: 2.0, dur: 0.85 }
+        ];
+        notes.forEach(n => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(n.freq, ctx.currentTime + n.start);
+          gain.gain.setValueAtTime(0.0001, ctx.currentTime + n.start);
+          gain.gain.exponentialRampToValueAtTime(0.14, ctx.currentTime + n.start + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + n.start + n.dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + n.start);
+          osc.stop(ctx.currentTime + n.start + n.dur + 0.05);
+        });
+        setTimeout(() => ctx.close().catch(() => {}), 3300);
+      } catch (e) {
+        // 오디오 컨텍스트 제한 무시
+      }
+    }
+
     function updateShadowTimerUI() {
       const rem = state.shadowTimer.remainingSec;
       const tot = state.shadowTimer.totalSec;
@@ -859,6 +919,7 @@
             state.shadowTimer.running = false;
             els.shadowTimerToggleBtn.textContent = '시작';
             els.shadowTimerToggleBtn.classList.replace('bg-amber-600', 'bg-indigo-600');
+            playTimerCompleteChime();
             showToast('쉐도잉 목표 시간이 완료되었습니다! 오늘의 오청 마커를 복습해보세요.', 'success');
           }
         }, 1000);
@@ -1011,10 +1072,16 @@
     }
 
     function applyVolumeToPlayers() {
+      // YouTube IFrame은 별도 Web Audio 노드 없이 네이티브 볼륨/음소거만 제어해 음질 왜곡을 방지
       if (ytPlayer && typeof ytPlayer.setVolume === 'function') {
-        ytPlayer.setVolume(state.volume);
-        if (state.muted) ytPlayer.mute();
-        else ytPlayer.unMute();
+        if (typeof ytPlayer.getVolume === 'function' && ytPlayer.getVolume() !== state.volume) {
+          ytPlayer.setVolume(state.volume);
+        }
+        if (state.muted && typeof ytPlayer.isMuted === 'function' && !ytPlayer.isMuted()) {
+          ytPlayer.mute();
+        } else if (!state.muted && typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted()) {
+          ytPlayer.unMute();
+        }
       }
       if (activeLocalMedia) {
         activeLocalMedia.volume = Math.max(0, Math.min(1, state.volume / 100));
@@ -2011,6 +2078,9 @@
       els.deleteSelectedMarkerBtn.classList.remove('hidden');
 
       els.editorTimeBadge.textContent = `${formatTime(marker.time)} (${formatTime(marker.start)}~${formatTime(marker.end)})`;
+      els.editStartInput.value = formatTime(marker.start);
+      els.editTimeInput.value = formatTime(marker.time);
+      els.editEndInput.value = formatTime(marker.end);
       els.editEnInput.value = marker.en || '';
       els.editKoInput.value = marker.ko || '';
       els.editMemoInput.value = marker.memo || '';
@@ -2529,34 +2599,36 @@
       bindEditorField(els.editKoInput, 'ko');
       bindEditorField(els.editMemoInput, 'memo');
 
-      els.autoTranslateToggleBtn.addEventListener('click', () => {
-        state.autoTranslate = !state.autoTranslate;
-        updateAutoTranslateUI();
-        saveState();
-        showToast(`1번 자동 번역이 ${state.autoTranslate ? '켜졌습니다' : '꺼졌습니다'}.`, 'info');
-      });
-
-      els.connectTabAudioBtn.addEventListener('click', () => {
-        connectTabAudio();
-      });
-
-      els.runAiTextBtn.addEventListener('click', () => {
-        const marker = state.markers.find(m => m.id === state.selectedMarkerId);
-        runTextAiAnalysis(marker, false);
-      });
-
-      els.runAiAudioBtn.addEventListener('click', () => {
-        const marker = state.markers.find(m => m.id === state.selectedMarkerId);
-        runAudioSttAndTranslate(marker);
-      });
-
-      els.clearCandidatesBtn.addEventListener('click', () => {
+      const applyRange = (restartLoop = false) => {
         const marker = state.markers.find(m => m.id === state.selectedMarkerId);
         if (!marker) return;
-        marker.candidates = [];
+        const parsedStart = parseManualTime(els.editStartInput.value);
+        const parsedTime = parseManualTime(els.editTimeInput.value);
+        const parsedEnd = parseManualTime(els.editEndInput.value);
+        if (parsedStart === null || parsedTime === null || parsedEnd === null) {
+          showToast('시간은 MM:SS 형식으로 입력해주세요 (예: 04:08).', 'warn');
+          return;
+        }
+        const start = Math.max(0, parsedStart);
+        const end = Math.max(start + 0.5, parsedEnd);
+        marker.start = Number(start.toFixed(1));
+        marker.time = Number(parsedTime.toFixed(1));
+        marker.end = Number(end.toFixed(1));
         saveState();
-        renderCandidates(marker);
-      });
+        renderMarkers();
+        renderEditor();
+        if (restartLoop || (state.loop.active && state.loop.markerId === marker.id)) {
+          state.loop = { active: true, markerId: marker.id, start: marker.start, end: marker.end };
+          seekMedia(marker.start);
+          updateLoopUI();
+          showToast(`구간 반영 및 루프 재시작: ${formatTime(marker.start)} ~ ${formatTime(marker.end)}`, 'info');
+        } else {
+          showToast(`마커 구간 수정됨: ${formatTime(marker.start)} ~ ${formatTime(marker.end)}`, 'success');
+        }
+      };
+
+      els.applyMarkerRangeBtn.addEventListener('click', () => applyRange(false));
+      els.syncLoopToMarkerBtn.addEventListener('click', () => applyRange(true));
 
       els.deleteSelectedMarkerBtn.addEventListener('click', () => {
         if (!state.selectedMarkerId) return;
